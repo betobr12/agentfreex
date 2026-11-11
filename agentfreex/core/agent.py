@@ -36,14 +36,27 @@ class AgentCore:
         self.session_id: str = ""
         self.messages: List[Dict[str, Any]] = []
         self.last_plan: str = ""
+        self.internet_enabled: bool = False
 
     def get_system_prompt(self, mode: DevelopmentMode, project_dir: str) -> str:
-        """Return strict system prompt tailored to the selected mode and project directory."""
+        """Return strict system prompt tailored to the selected mode, project directory, and internet status."""
         dir_info = f" The target project root is '{project_dir}'." if project_dir else ""
+        internet_tool_info = (
+            "\n6. You have access to the `web_search` tool (powered by DuckDuckGo). "
+            "Use it whenever needed to search the web to understand user requests, look up official documentation, "
+            "find modern code examples, verify library syntax, or troubleshoot errors."
+            if self.internet_enabled
+            else ""
+        )
         if mode == DevelopmentMode.PLAN:
+            plan_net = (
+                " You may also use `web_search` to research online documentation and architectural patterns via DuckDuckGo."
+                if self.internet_enabled
+                else ""
+            )
             return (
                 "You are a software architect. You may read files and run read-only commands "
-                f"(like ls, cat, git status) to understand the project.{dir_info} You are STRICTLY FORBIDDEN "
+                f"(like ls, cat, git status) to understand the project.{dir_info}{plan_net} You are STRICTLY FORBIDDEN "
                 "from modifying files or running destructive commands. Your goal is to explore "
                 "and output a step-by-step markdown plan."
             )
@@ -57,8 +70,28 @@ class AgentCore:
             "NEVER output placeholders like '...' or '// rest of code' or '<html>...</html>' because `modify_file` replaces the entire file.\n"
             "3. Always use `read_file` first to inspect the existing code before making modifications.\n"
             "4. When running commands, call `execute_command`.\n"
-            "5. Plan logically, handle errors gracefully, and explain your changes clearly."
+            f"5. Plan logically, handle errors gracefully, and explain your changes clearly.{internet_tool_info}"
         )
+
+    def set_internet_enabled(self, enabled: bool) -> None:
+        """Toggle DuckDuckGo internet search and update LLM prompt and tools."""
+        self.internet_enabled = enabled
+        self.plugins.set_plugin_enabled("web_search", enabled)
+        new_system_prompt = self.get_system_prompt(self.mode, self.project_dir)
+        if self.messages and isinstance(self.messages[0], dict) and self.messages[0].get("role") == "system":
+            self.messages[0]["content"] = new_system_prompt
+
+        status_str = "ENABLED" if enabled else "DISABLED"
+        detail = (
+            "You can now call the `web_search` tool to search DuckDuckGo for live documentation, answers, and libraries."
+            if enabled
+            else "The `web_search` tool is now disabled."
+        )
+        self.messages.append({
+            "role": "system",
+            "content": f"[SYSTEM NOTIFICATION]: DuckDuckGo Internet Search has been {status_str} by the user. {detail}",
+        })
+        self.save_state()
 
     def _update_system_prompt(self, new_mode: DevelopmentMode) -> None:
         """Update system prompt and add instruction for the LLM upon mode change."""
@@ -88,7 +121,28 @@ class AgentCore:
             mode=self.mode,
             model=self.model,
             project_dir=self.project_dir,
+            internet_enabled=self.internet_enabled,
         )
+
+    def _execute_direct_search(self, query: str) -> None:
+        """Directly query DuckDuckGo, display results, and process with assistant."""
+        self.ui.render_message(f"Searching DuckDuckGo for: '{query}'...", level="auto")
+        plugin = self.plugins.get_plugin("web_search")
+        if not plugin:
+            self.ui.render_message("Web search plugin not found.", level="error")
+            return
+
+        res = plugin.execute({"query": query, "max_results": 5})
+        self.ui.render_tool_output(f"web_search -> '{query}'", res.content)
+
+        prompt = (
+            f"Here are the live DuckDuckGo web search results for '{query}':\n\n"
+            f"{res.content}\n\n"
+            "Please analyze these live search results to understand and answer the request thoroughly."
+        )
+        self.messages.append({"role": "user", "content": prompt})
+        self.process_turn()
+        self.save_state()
 
     def process_turn(self, max_iterations: int = 10) -> None:
         """Run an iterative agent turn with tool execution."""
@@ -178,11 +232,13 @@ class AgentCore:
 
         if selected_session:
             self.session_id = selected_session.id
-            msgs, mode, model_loaded = self.storage.load_session(self.session_id, self.project_dir)
+            msgs, mode, model_loaded, net_loaded = self.storage.load_session(self.session_id, self.project_dir)
             self.messages = msgs
             self.mode = mode
             if model_loaded:
                 self.model = model_loaded
+            if net_loaded:
+                self.set_internet_enabled(True)
             self.ui.render_message(
                 f"Loaded session '{self.session_id}' in {self.mode.value.upper()} mode ({len(self.messages)} messages).",
                 level="success",
@@ -197,16 +253,17 @@ class AgentCore:
         # Ready Header
         print("\n" + "=" * 50)
         print(f" AGENT READY")
-        print(f" • Model:   {self.model}")
-        print(f" • Mode:    {self.mode.value.upper()}")
-        print(f" • Session: {self.session_id}")
-        print(f" • Project: {self.project_dir}")
+        print(f" • Model:    {self.model}")
+        print(f" • Mode:     {self.mode.value.upper()}")
+        print(f" • Session:  {self.session_id}")
+        print(f" • Project:  {self.project_dir}")
+        print(f" • Internet: {'ENABLED (DuckDuckGo)' if self.internet_enabled else 'DISABLED'}")
         print(" Type '/help' for commands or 'exit' to quit.")
         print("=" * 50)
 
         # Main Chat Loop
         while True:
-            user_input = self.ui.prompt_user_input()
+            user_input = self.ui.prompt_user_input(self.internet_enabled)
             if not user_input:
                 continue
 
@@ -217,7 +274,66 @@ class AgentCore:
 
             # Command: /help
             if user_input.lower() in ["/help", "help"]:
-                self.ui.render_help(self.model, self.mode, self.project_dir, self.session_id)
+                self.ui.render_help(self.model, self.mode, self.project_dir, self.session_id, self.internet_enabled)
+                continue
+
+            # Command: /enable_internet [optional query]
+            if user_input.lower().startswith("/enable_internet") or user_input.lower().startswith("enable_internet"):
+                parts = user_input.split(maxsplit=1)
+                query = parts[1].strip() if len(parts) > 1 else ""
+                self.set_internet_enabled(True)
+                print("\n" + "=" * 55)
+                print("       🌐 DUCKDUCKGO INTERNET SEARCH ENABLED         ")
+                print("=" * 55)
+                print(" • Status: LIVE INTERNET ACCESS IS NOW ACTIVE")
+                print(" • Prompt updated to: [User | 🌐 Internet ON]:")
+                print(" • The agent will now query DuckDuckGo to understand requests.")
+                print(" • Direct search command: /seek <query>")
+                print("=" * 55)
+                if query:
+                    self._execute_direct_search(query)
+                continue
+
+            # Command: /disable_internet
+            if user_input.lower() in ["/disable_internet", "disable_internet"]:
+                self.set_internet_enabled(False)
+                print("\n" + "=" * 55)
+                print("       🚫 DUCKDUCKGO INTERNET SEARCH DISABLED        ")
+                print("=" * 55)
+                print(" • Status: OFFLINE MODE (Local files and memory only)")
+                print(" • Prompt reverted to: [User]:")
+                print("=" * 55)
+                continue
+
+            # Command: /seek or /search
+            if (
+                user_input.lower().startswith("/seek")
+                or user_input.lower().startswith("seek")
+                or user_input.lower().startswith("/search")
+                or user_input.lower().startswith("search")
+            ):
+                parts = user_input.split(maxsplit=1)
+                query = parts[1].strip() if len(parts) > 1 else ""
+                if not query:
+                    try:
+                        query = input("Enter search query (or press Enter to cancel): ").strip()
+                    except (KeyboardInterrupt, EOFError):
+                        continue
+                    if not query:
+                        continue
+                if not self.internet_enabled:
+                    self.set_internet_enabled(True)
+                    self.ui.render_message("Auto-enabled DuckDuckGo internet search.", level="success")
+                self._execute_direct_search(query)
+                continue
+
+            # Command: /internet
+            if user_input.lower() in ["/internet", "internet"]:
+                new_state = not self.internet_enabled
+                self.set_internet_enabled(new_state)
+                status_word = "ENABLED" if new_state else "DISABLED"
+                level = "success" if new_state else "info"
+                self.ui.render_message(f"DuckDuckGo Internet Search {status_word}.", level=level)
                 continue
 
             # Command: /models
@@ -261,9 +377,12 @@ class AgentCore:
                         chosen = self.ui.prompt_session_choice(available)
                     if chosen:
                         self.session_id = chosen.id
-                        msgs, mode, _ = self.storage.load_session(self.session_id, self.project_dir)
+                        msgs, mode, model_loaded, net_loaded = self.storage.load_session(self.session_id, self.project_dir)
                         self.messages = msgs
                         self.mode = mode
+                        if model_loaded:
+                            self.model = model_loaded
+                        self.set_internet_enabled(net_loaded)
                         self.ui.render_message(
                             f"Loaded session '{self.session_id}' ({len(self.messages)} msgs)",
                             level="success",
@@ -304,9 +423,12 @@ class AgentCore:
                 chosen = self.ui.prompt_session_choice(available)
                 if chosen:
                     self.session_id = chosen.id
-                    msgs, mode, _ = self.storage.load_session(self.session_id, self.project_dir)
+                    msgs, mode, model_loaded, net_loaded = self.storage.load_session(self.session_id, self.project_dir)
                     self.messages = msgs
                     self.mode = mode
+                    if model_loaded:
+                        self.model = model_loaded
+                    self.set_internet_enabled(net_loaded)
                     self.ui.render_message(
                         f"Switched to session: {self.session_id} ({len(self.messages)} msgs, Mode: {self.mode.value.upper()})",
                         level="success",
@@ -323,8 +445,9 @@ class AgentCore:
 
             # Command: /status
             if user_input.lower() in ["/status", "/info", "status", "info"]:
+                net_str = "ENABLED" if self.internet_enabled else "DISABLED"
                 print(
-                    f"\n[Status] Model: {self.model} | Mode: {self.mode.value.upper()} | "
+                    f"\n[Status] Model: {self.model} | Mode: {self.mode.value.upper()} | Internet: {net_str} | "
                     f"Session: {self.session_id} | Project: {self.project_dir} | Messages: {len(self.messages)}"
                 )
                 continue

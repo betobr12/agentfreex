@@ -21,8 +21,14 @@ Built from the ground up using **Ports and Adapters (Hexagonal Architecture)** c
 
 - **Local LLM Integration**: Connects directly to local Ollama models (`qwen2.5-coder`, `deepseek-coder`, `llama3.1`, etc.).
 - **Interactive Model Switcher (`/models`)**: Switch active local LLM models dynamically inside the chat without restarting.
+- **Optional DuckDuckGo Internet Search (`/enable_internet`, `/seek`)**:
+  - Live internet access powered by DuckDuckGo without requiring any API keys.
+  - Offline by default for maximum privacy and local autonomy.
+  - Dynamic prompt indicator (`[User | 🌐 Internet ON]: `) gives clear visual confirmation on every turn.
+  - Direct search with `/seek <query>` displays live results and synthesizes answers.
+  - The agent autonomously invokes `web_search` to understand complex requests, check modern documentation, research libraries, and fix errors.
 - **Project Registry & Aliases (`/projects`)**: Register projects with custom alias names and switch between projects on the fly. Persists globally in `~/.agentfreex/projects.json`.
-- **Session Persistence (`/sessions`)**: Automatically saves conversation history and mode states in `.agent_sessions/`. Resume past sessions seamlessly.
+- **Session Persistence (`/sessions`)**: Automatically saves conversation history, mode states, model choice, and internet preferences in `.agent_sessions/`. Resume past sessions seamlessly.
 - **Three Development Modes**:
   - **Plan Mode**: Read-only exploration and planning. Safe commands only (`ls`, `cat`, `git status`). File modifications are strictly blocked.
   - **Accept Mode**: Interactive approval workflow. Asks `[y/N]` before modifying files or executing terminal commands.
@@ -47,12 +53,15 @@ agentfreex/
 │   ├── agent.py                  # AgentCore orchestrator
 │   └── ports/                    # Port interfaces (Abstract Base Classes)
 │       ├── llm_port.py           # LLMPort
+│       ├── search_port.py        # SearchPort
 │       ├── storage_port.py       # SessionStoragePort, BackupPort, ProjectStoragePort
 │       └── ui_port.py            # UIPort
 │
 ├── adapters/                     # Secondary & Primary Adapters (Infrastructure)
 │   ├── llm/
 │   │   └── ollama_adapter.py     # Ollama API adapter
+│   ├── search/
+│   │   └── duckduckgo_search_adapter.py  # DuckDuckGo search adapter (lite -> html -> api)
 │   ├── storage/
 │   │   ├── json_session_storage.py  # Session persistence
 │   │   ├── json_project_storage.py  # Global project registry (~/.agentfreex/projects.json)
@@ -67,7 +76,8 @@ agentfreex/
 │   └── builtins/                 # Built-in tool plugins
 │       ├── read_file_plugin.py
 │       ├── modify_file_plugin.py
-│       └── execute_command_plugin.py
+│       ├── execute_command_plugin.py
+│       └── web_search_plugin.py
 │
 └── local_agent.py                # Composition Root (wires adapters, plugins & runs core)
 ```
@@ -102,7 +112,7 @@ cd agentfreex
 Set up virtual environment (Linux PEP 668 compliant):
 ```bash
 python3 -m venv .venv
-./.venv/bin/pip install ollama
+./.venv/bin/pip install ollama ddgs
 ```
 
 *(Note: `local_agent.py` automatically detects and invokes `.venv` if available.)*
@@ -134,15 +144,29 @@ Type these commands directly in the `[User]:` prompt:
 | Command | Description |
 | :--- | :--- |
 | `/help`, `help` | Display current session status and available commands |
-| `/models`, `models` | List all local Ollama models and switch active model |
+| `/enable_internet [query]` | Enable DuckDuckGo web search (optionally execute a search immediately) |
+| `/disable_internet` | Disable live web search (offline mode) |
+| `/internet` | Toggle live internet search on or off |
+| `/seek <query>`, `/search <query>` | Search DuckDuckGo directly, display live results, and answer query |
+| `/models`, `models` | List all local Ollama models and switch active model on the fly |
 | `/projects`, `projects` | List registered projects, switch active project, add new, or remove |
 | `/sessions`, `sessions` | List saved sessions for active project and switch between them |
 | `/mode`, `mode` | Switch mode between Plan, Accept, and Auto |
 | `/plan`, `plan` | Instantly switch to Plan Mode (read-only research & planning) |
 | `/restore [file]` | Restore a file from automatic backups (`.agent_backups/`) |
-| `/status`, `/info` | Show active model, mode, session ID, and project path |
+| `/status`, `/info` | Show active model, mode, internet status, session ID, and project path |
 | `/reset`, `/clear` | Clear conversation memory and start a fresh session |
 | `exit`, `quit` | Terminate the agent session |
+
+---
+
+## 🌐 Internet Search & Seeking
+
+AgentFreeX includes a resilient search adapter for DuckDuckGo:
+- **Resilient Multi-Backend Fallback**: Automatically cascades across `lite` ➔ `html` ➔ `api` backends to prevent rate-limiting or anti-bot blocks.
+- **Autonomous Tool Invocation**: When internet search is enabled, the `web_search` tool is exposed to the local LLM with instructions to search for up-to-date documentation, external libraries, and syntax.
+- **Direct Search Command**: Type `/seek <query>` (e.g. `/seek fastapi lifespan events`) to search DuckDuckGo directly. The results are rendered in the terminal and fed to the LLM for immediate analysis.
+- **Visual Prompt Indicator**: The prompt dynamically displays `[User | 🌐 Internet ON]: ` when live search is active.
 
 ---
 
@@ -197,7 +221,7 @@ plugin_registry.register_plugin(MyCustomPlugin())
 
 ## 🧪 Testing
 
-Run the test suite using Python's standard `unittest`:
+Run the automated test suite (18 unit & integration tests) using Python's standard `unittest`:
 ```bash
 ./.venv/bin/python3 -m unittest discover tests
 ```

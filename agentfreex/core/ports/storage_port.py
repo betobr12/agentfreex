@@ -38,8 +38,10 @@ class SessionStoragePort(ABC):
         pass
 
     @abstractmethod
-    def load_session(self, session_id: str, project_dir: str) -> tuple[List[Dict[str, Any]], DevelopmentMode, str]:
-        """Load messages, mode, and model for a session ID."""
+    def load_session(
+        self, session_id: str, project_dir: str
+    ) -> tuple[List[Dict[str, Any]], DevelopmentMode, str, bool]:
+        """Load messages, mode, model, and internet_enabled for a session ID."""
         pass
 
     @abstractmethod
@@ -50,6 +52,7 @@ class SessionStoragePort(ABC):
         mode: DevelopmentMode,
         model: str,
         project_dir: str,
+        internet_enabled: bool = False,
     ) -> None:
         """Persist session data to disk."""
         pass

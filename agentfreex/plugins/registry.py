@@ -11,21 +11,39 @@ class PluginRegistry:
 
     def __init__(self):
         self._plugins: Dict[str, ToolPluginPort] = {}
+        self._disabled: set = set()
 
-    def register_plugin(self, plugin: ToolPluginPort) -> None:
+    def register_plugin(self, plugin: ToolPluginPort, enabled: bool = True) -> None:
         """Register a new tool plugin."""
         self._plugins[plugin.name] = plugin
+        if not enabled:
+            self._disabled.add(plugin.name)
+        else:
+            self._disabled.discard(plugin.name)
+
+    def set_plugin_enabled(self, name: str, enabled: bool) -> None:
+        """Enable or disable a tool plugin dynamically."""
+        if enabled:
+            self._disabled.discard(name)
+        else:
+            self._disabled.add(name)
+
+    def is_plugin_enabled(self, name: str) -> bool:
+        """Check if a plugin is currently enabled."""
+        return name in self._plugins and name not in self._disabled
 
     def get_plugin(self, name: str) -> Optional[ToolPluginPort]:
         """Look up a tool plugin by its name."""
         return self._plugins.get(name)
 
     def get_callable_tools(self) -> List[Callable[..., Any]]:
-        """Return list of tool callables formatted for LLM schema extraction."""
-        return [p.callable_func for p in self._plugins.values()]
+        """Return list of enabled tool callables formatted for LLM schema extraction."""
+        return [p.callable_func for name, p in self._plugins.items() if name not in self._disabled]
 
-    def list_plugin_names(self) -> List[str]:
-        """Return names of all registered plugins."""
+    def list_plugin_names(self, only_enabled: bool = False) -> List[str]:
+        """Return names of registered plugins."""
+        if only_enabled:
+            return [name for name in self._plugins.keys() if name not in self._disabled]
         return list(self._plugins.keys())
 
     def dispatch(
@@ -38,6 +56,11 @@ class PluginRegistry:
         plugin = self.get_plugin(tool_call.name)
         if not plugin:
             return f"Error: Tool '{tool_call.name}' is not recognized."
+
+        if not self.is_plugin_enabled(tool_call.name):
+            if tool_call.name == "web_search":
+                return "Error: Internet access is currently disabled. Use /enable_internet to allow DuckDuckGo web searches."
+            return f"Error: Tool '{tool_call.name}' is currently disabled."
 
         # 1. Safety check
         is_safe, safety_error = plugin.check_safety(tool_call.arguments, mode)

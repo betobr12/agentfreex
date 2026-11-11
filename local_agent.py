@@ -24,17 +24,19 @@ except ModuleNotFoundError:
         sys.exit(1)
 
 from agentfreex.adapters.llm import OllamaAdapter
+from agentfreex.adapters.search import DuckDuckGoSearchAdapter
 from agentfreex.adapters.storage import FileBackupAdapter, JsonProjectStorageAdapter, JsonSessionStorageAdapter
 from agentfreex.adapters.ui import CLIUIAdapter
 from agentfreex.core.agent import AgentCore
 from agentfreex.plugins import PluginRegistry
-from agentfreex.plugins.builtins import ExecuteCommandPlugin, ModifyFilePlugin, ReadFilePlugin
+from agentfreex.plugins.builtins import ExecuteCommandPlugin, ModifyFilePlugin, ReadFilePlugin, WebSearchPlugin
 
 
 def main():
     """Composition Root: Wires Adapters, Plugins, and Domain Core."""
     # 1. Initialize Adapters (Infrastructure)
     llm_adapter = OllamaAdapter()
+    search_adapter = DuckDuckGoSearchAdapter()
     storage_adapter = JsonSessionStorageAdapter()
     project_storage_adapter = JsonProjectStorageAdapter()
     backup_adapter = FileBackupAdapter()
@@ -45,6 +47,8 @@ def main():
     plugin_registry.register_plugin(ReadFilePlugin())
     plugin_registry.register_plugin(ModifyFilePlugin(backup_adapter=backup_adapter))
     plugin_registry.register_plugin(ExecuteCommandPlugin())
+    # Web search starts disabled by default; enabled via /enable_internet
+    plugin_registry.register_plugin(WebSearchPlugin(search_adapter=search_adapter), enabled=False)
 
     # 3. Instantiate Domain Core (Hexagon)
     agent = AgentCore(

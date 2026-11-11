@@ -14,7 +14,14 @@ class UIPort(ABC):
         pass
 
     @abstractmethod
-    def render_help(self, model: str, mode: DevelopmentMode, project_dir: str, session_id: str) -> None:
+    def render_help(
+        self,
+        model: str,
+        mode: DevelopmentMode,
+        project_dir: str,
+        session_id: str,
+        internet_enabled: bool = False,
+    ) -> None:
         """Display help information and command listings."""
         pass
 
@@ -88,7 +95,7 @@ class UIPort(ABC):
         pass
 
     @abstractmethod
-    def prompt_user_input(self) -> str:
+    def prompt_user_input(self, internet_enabled: bool = False) -> str:
         """Prompt user for the next message/command."""
         pass
 

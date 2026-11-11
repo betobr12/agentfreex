@@ -102,7 +102,9 @@ class JsonSessionStorageAdapter(SessionStoragePort):
 
         return sessions
 
-    def load_session(self, session_id: str, project_dir: str) -> tuple[List[Dict[str, Any]], DevelopmentMode, str]:
+    def load_session(
+        self, session_id: str, project_dir: str
+    ) -> tuple[List[Dict[str, Any]], DevelopmentMode, str, bool]:
         sess_dir = os.path.join(project_dir, self.sessions_dir)
         session_file = os.path.join(sess_dir, f"{session_id}.json")
 
@@ -112,8 +114,9 @@ class JsonSessionStorageAdapter(SessionStoragePort):
                 msgs = data.get("messages", []) if isinstance(data, dict) else data
                 raw_mode = data.get("mode", "plan").lower() if isinstance(data, dict) else "plan"
                 model = data.get("model", "") if isinstance(data, dict) else ""
+                net_enabled = bool(data.get("internet_enabled", False)) if isinstance(data, dict) else False
                 mode = DevelopmentMode(raw_mode) if raw_mode in ["plan", "accept", "auto"] else DevelopmentMode.PLAN
-                return msgs, mode, model
+                return msgs, mode, model, net_enabled
 
         # Check legacy
         legacy_path = os.path.join(project_dir, self.legacy_file)
@@ -122,9 +125,9 @@ class JsonSessionStorageAdapter(SessionStoragePort):
                 data = json.load(f)
                 msgs = data.get("messages", []) if isinstance(data, dict) else data
                 raw_mode = "auto" if any("AUTO" in str(m) for m in msgs) else "plan"
-                return msgs, DevelopmentMode(raw_mode), ""
+                return msgs, DevelopmentMode(raw_mode), "", False
 
-        return [], DevelopmentMode.PLAN, ""
+        return [], DevelopmentMode.PLAN, "", False
 
     def save_session(
         self,
@@ -133,6 +136,7 @@ class JsonSessionStorageAdapter(SessionStoragePort):
         mode: DevelopmentMode,
         model: str,
         project_dir: str,
+        internet_enabled: bool = False,
     ) -> None:
         try:
             serializable_msgs = [_to_serializable(m) for m in messages]
@@ -151,6 +155,7 @@ class JsonSessionStorageAdapter(SessionStoragePort):
                 "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "model": model,
                 "mode": mode.value,
+                "internet_enabled": internet_enabled,
                 "preview": _extract_preview(serializable_msgs),
                 "messages": serializable_msgs,
             }

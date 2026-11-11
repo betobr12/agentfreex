@@ -23,11 +23,21 @@ class CLIUIAdapter(UIPort):
     def render_banner(self) -> None:
         print("\n" + BANNER)
 
-    def render_help(self, model: str, mode: DevelopmentMode, project_dir: str, session_id: str) -> None:
+    def render_help(
+        self,
+        model: str,
+        mode: DevelopmentMode,
+        project_dir: str,
+        session_id: str,
+        internet_enabled: bool = False,
+    ) -> None:
         print("\n" + "=" * 55)
         print("                SYSTEM COMMANDS & HELP               ")
         print("=" * 55)
         print(" /help, help       - Display this list of available commands")
+        print(" /enable_internet  - Enable DuckDuckGo web search to research online")
+        print(" /disable_internet - Disable DuckDuckGo web search")
+        print(" /seek <query>     - Search DuckDuckGo directly and answer query")
         print(" /models           - List and switch between local Ollama models")
         print(" /projects         - List, switch, register, or remove projects")
         print(" /sessions         - List saved sessions and switch between them")
@@ -43,6 +53,8 @@ class CLIUIAdapter(UIPort):
         print(f" • Active Mode:    {mode.value.upper()}")
         print(f" • Session ID:     {session_id}")
         print(f" • Target Project: {project_dir}")
+        net_status = f"{ANSI_GREEN_BOLD}ENABLED{ANSI_RESET}" if internet_enabled else "DISABLED"
+        print(f" • Internet Search: {net_status}")
         print("=" * 55)
 
     def prompt_model(self, available_models: List[str]) -> str:
@@ -444,9 +456,10 @@ class CLIUIAdapter(UIPort):
     def render_assistant_response(self, content: str) -> None:
         print(f"\n[{ANSI_MAGENTA_BOLD}🤖 Assistant{ANSI_RESET}]:\n{content}")
 
-    def prompt_user_input(self) -> str:
+    def prompt_user_input(self, internet_enabled: bool = False) -> str:
+        prompt_tag = f"[{ANSI_CYAN_BOLD}User | 🌐 Internet ON{ANSI_RESET}]: " if internet_enabled else "[User]: "
         try:
-            return input("\n[User]: ").strip()
+            return input(f"\n{prompt_tag}").strip()
         except (KeyboardInterrupt, EOFError):
             print("\n\nSession terminated by user.")
             sys.exit(0)
