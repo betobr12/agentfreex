@@ -147,9 +147,9 @@ Type these commands directly in the `[User]:` prompt:
 | `/enable_internet [query]` | Enable DuckDuckGo web search (optionally execute a search immediately) |
 | `/disable_internet` | Disable live web search (offline mode) |
 | `/internet` | Toggle live internet search on or off |
-| `/seek <query>`, `/search <query>` | Search DuckDuckGo directly, display live results, and answer query |
+| `/seek [query]`, `/search [query]` | Search DuckDuckGo directly (inline or interactive prompt), auto-enables internet, and answers query |
 | `/models`, `models` | List all local Ollama models and switch active model on the fly |
-| `/projects`, `projects` | List registered projects, switch active project, add new, or remove |
+| `/projects`, `projects` | List registered projects, switch active project, add new alias/path, or remove |
 | `/sessions`, `sessions` | List saved sessions for active project and switch between them |
 | `/mode`, `mode` | Switch mode between Plan, Accept, and Auto |
 | `/plan`, `plan` | Instantly switch to Plan Mode (read-only research & planning) |
@@ -163,10 +163,41 @@ Type these commands directly in the `[User]:` prompt:
 ## 🌐 Internet Search & Seeking
 
 AgentFreeX includes a resilient search adapter for DuckDuckGo:
-- **Resilient Multi-Backend Fallback**: Automatically cascades across `lite` ➔ `html` ➔ `api` backends to prevent rate-limiting or anti-bot blocks.
-- **Autonomous Tool Invocation**: When internet search is enabled, the `web_search` tool is exposed to the local LLM with instructions to search for up-to-date documentation, external libraries, and syntax.
-- **Direct Search Command**: Type `/seek <query>` (e.g. `/seek fastapi lifespan events`) to search DuckDuckGo directly. The results are rendered in the terminal and fed to the LLM for immediate analysis.
-- **Visual Prompt Indicator**: The prompt dynamically displays `[User | 🌐 Internet ON]: ` when live search is active.
+- **Resilient Multi-Backend Fallback**: Automatically cascades across `lite` ➔ `html` ➔ `api` backends to prevent rate-limiting or anti-bot blocks without requiring external API keys.
+- **Visual Prompt Indicator**: The prompt dynamically displays `[User | 🌐 Internet ON]: ` when live search is active, and reverts to `[User]: ` when offline.
+- **Direct Search Command (`/seek` or `/search`)**:
+  - **Inline Search**: Type `/seek <query>` (e.g. `/seek Pop!_OS 24.04 release date`) to search immediately.
+  - **Interactive Search**: Type `/seek` alone and the agent will prompt you:
+    ```text
+    Enter search query (or press Enter to cancel): Pop!_OS 24.04 release date
+    ```
+  - **Auto-Activation**: If internet search is currently disabled, running `/seek` will automatically enable it.
+  - **Live Context Synthesis**: Search results (titles, links, snippets) are displayed in the terminal and fed to the LLM to answer the query with live data.
+- **Autonomous Tool Invocation**: When internet search is enabled, the `web_search` tool is automatically exposed to the local LLM with system prompt instructions to search online for documentation, library syntax, and error solutions.
+- **Session Persistence**: Your internet search preference (`ENABLED` / `DISABLED`) is saved in the session and restored automatically when you resume work.
+
+---
+
+## 📂 Project Management & Aliases (`/projects`)
+
+AgentFreeX lets you manage multiple local coding projects effortlessly:
+- **Project Aliases**: Assign readable aliases (e.g., `modeltest`, `web-app`, `api-service`) to project paths. Persisted in `~/.agentfreex/projects.json`.
+- **Startup Selection**: On startup, choose from your registered projects by number, or enter `+` to register a new one.
+- **In-Chat Switching (`/projects`)**:
+  - Displays registered projects with an `[ACTIVE]` indicator.
+  - Select `[1-N]` to switch projects on the fly (changes directory, loads project sessions, and updates the prompt).
+  - Select `[+]` to register a new project path and alias.
+  - Select `[-]` to remove a project from the registry.
+
+---
+
+## 🔄 Dynamic Model Switching (`/models`)
+
+Switch between different Ollama models without restarting your session:
+- Type `/models` at any time to list all models available in your local Ollama daemon.
+- The active model is marked with `[ACTIVE]`.
+- Enter the number of the model you wish to use, or press `Enter` to cancel.
+- The session state updates immediately.
 
 ---
 
