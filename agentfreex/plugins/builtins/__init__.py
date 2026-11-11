@@ -1,0 +1,14 @@
+"""Built-in tool plugins."""
+
+from agentfreex.plugins.builtins.read_file_plugin import ReadFilePlugin, read_file
+from agentfreex.plugins.builtins.modify_file_plugin import ModifyFilePlugin, modify_file
+from agentfreex.plugins.builtins.execute_command_plugin import ExecuteCommandPlugin, execute_command
+
+__all__ = [
+    "ReadFilePlugin",
+    "ModifyFilePlugin",
+    "ExecuteCommandPlugin",
+    "read_file",
+    "modify_file",
+    "execute_command",
+]

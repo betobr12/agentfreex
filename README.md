@@ -1,0 +1,216 @@
+# AgentFreeX
+
+```
+ █████╗  ██████╗ ███████╗███╗   ██╗████████╗███████╗██████╗ ███████╗███████╗██╗  ██╗
+██╔══██╗██╔════╝ ██╔════╝████╗  ██║╚══██╔══╝██╔════╝██╔══██╗██╔════╝██╔════╝╚██╗██╔╝
+███████║██║  ███╗█████╗  ██╔██╗ ██║   ██║   █████╗  ██████╔╝█████╗  █████╗   ╚███╔╝ 
+██╔══██║██║   ██║██╔══╝  ██║╚██╗██║   ██║   ██╔══╝  ██╔══██╗██╔══╝  ██╔══╝   ██╔██╗ 
+██║  ██║╚██████╔╝███████╗██║ ╚████║   ██║   ██║     ██║  ██║███████╗███████╗██╔╝ ██╗
+╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝   ╚═╝     ╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚═╝
+                                                     by betobr12
+                                                     https://github.com/betobr12
+```
+
+**AgentFreeX** is an autonomous, plan-driven local AI developer agent powered by [Ollama](https://ollama.ai) on Linux / Pop!_OS. It operates locally on your machine with zero external cloud dependencies, giving you complete privacy and high-speed coding workflows.
+
+Built from the ground up using **Ports and Adapters (Hexagonal Architecture)** combined with a **Modular Plugin Architecture**, AgentFreeX cleanly isolates its domain core from LLM runtimes, storage mechanisms, UI presentations, and external tools.
+
+---
+
+## 🚀 Key Features
+
+- **Local LLM Integration**: Connects directly to local Ollama models (`qwen2.5-coder`, `deepseek-coder`, `llama3.1`, etc.).
+- **Interactive Model Switcher (`/models`)**: Switch active local LLM models dynamically inside the chat without restarting.
+- **Project Registry & Aliases (`/projects`)**: Register projects with custom alias names and switch between projects on the fly. Persists globally in `~/.agentfreex/projects.json`.
+- **Session Persistence (`/sessions`)**: Automatically saves conversation history and mode states in `.agent_sessions/`. Resume past sessions seamlessly.
+- **Three Development Modes**:
+  - **Plan Mode**: Read-only exploration and planning. Safe commands only (`ls`, `cat`, `git status`). File modifications are strictly blocked.
+  - **Accept Mode**: Interactive approval workflow. Asks `[y/N]` before modifying files or executing terminal commands.
+  - **Auto Mode**: Autonomous execution. Automatically performs tool calls and writes project code to fulfill requests.
+- **Automated Plan Acceptance Flow**: When in Plan Mode, generating a plan triggers an immediate prompt asking whether to accept and execute the plan automatically.
+- **Safety Backups & Restore (`/restore`)**:
+  - Automatically creates a timestamped backup copy in `.agent_backups/` before any file modification.
+  - Restore previous file versions anytime using `/restore [filename]`.
+  - Placeholder protection prevents destructive writes when open models output placeholders like `// ...` or `<html>...</html>`.
+
+---
+
+## 🏛️ Architecture
+
+AgentFreeX follows **Hexagonal Architecture (Ports and Adapters)** and a **Modular Plugin System**:
+
+```
+agentfreex/
+├── core/                         # Domain Hexagon (Business Logic)
+│   ├── models.py                 # Core domain dataclasses (Message, ToolCall, Modes)
+│   ├── parsers.py                # Pure domain markdown/code parser
+│   ├── agent.py                  # AgentCore orchestrator
+│   └── ports/                    # Port interfaces (Abstract Base Classes)
+│       ├── llm_port.py           # LLMPort
+│       ├── storage_port.py       # SessionStoragePort, BackupPort, ProjectStoragePort
+│       └── ui_port.py            # UIPort
+│
+├── adapters/                     # Secondary & Primary Adapters (Infrastructure)
+│   ├── llm/
+│   │   └── ollama_adapter.py     # Ollama API adapter
+│   ├── storage/
+│   │   ├── json_session_storage.py  # Session persistence
+│   │   ├── json_project_storage.py  # Global project registry (~/.agentfreex/projects.json)
+│   │   └── file_backup_adapter.py   # Automated backup & restore
+│   └── ui/
+│       ├── ansi.py               # ANSI color formatting & branding art
+│       └── cli_ui_adapter.py     # Interactive terminal CLI UI
+│
+├── plugins/                      # Modular Tool Plugin System
+│   ├── base.py                   # PluginPort abstract interface
+│   ├── registry.py               # Dynamic PluginRegistry
+│   └── builtins/                 # Built-in tool plugins
+│       ├── read_file_plugin.py
+│       ├── modify_file_plugin.py
+│       └── execute_command_plugin.py
+│
+└── local_agent.py                # Composition Root (wires adapters, plugins & runs core)
+```
+
+---
+
+## 📦 Requirements & Installation
+
+### Prerequisites
+- **Linux** (e.g., Pop!_OS, Ubuntu, Debian, Fedora)
+- **Python 3.10+**
+- **Ollama**: Installed and running locally
+  ```bash
+  # Check Ollama status
+  systemctl status ollama
+  # Or start Ollama manually
+  ollama serve
+  ```
+  Pull one or more coding models:
+  ```bash
+  ollama pull qwen2.5-coder:7b
+  ollama pull deepseek-coder:6.7b
+  ```
+
+### Installation
+Clone the repository:
+```bash
+git clone https://github.com/betobr12/agentfreex.git
+cd agentfreex
+```
+
+Set up virtual environment (Linux PEP 668 compliant):
+```bash
+python3 -m venv .venv
+./.venv/bin/pip install ollama
+```
+
+*(Note: `local_agent.py` automatically detects and invokes `.venv` if available.)*
+
+---
+
+## ⚡ Quickstart
+
+Launch AgentFreeX:
+```bash
+python3 local_agent.py
+```
+
+### Startup Flow:
+1. **Model Selection**: Choose which local Ollama model to load.
+2. **Project Selection**:
+   - Select an existing registered project from the list.
+   - Or type `+` to register a new project path and alias.
+3. **Session Discovery**: Resume an existing project session or start a new session.
+4. **Mode Selection**: Choose Plan, Accept, or Auto mode.
+5. **Chat**: You are ready to start coding!
+
+---
+
+## 💬 In-Chat Commands
+
+Type these commands directly in the `[User]:` prompt:
+
+| Command | Description |
+| :--- | :--- |
+| `/help`, `help` | Display current session status and available commands |
+| `/models`, `models` | List all local Ollama models and switch active model |
+| `/projects`, `projects` | List registered projects, switch active project, add new, or remove |
+| `/sessions`, `sessions` | List saved sessions for active project and switch between them |
+| `/mode`, `mode` | Switch mode between Plan, Accept, and Auto |
+| `/plan`, `plan` | Instantly switch to Plan Mode (read-only research & planning) |
+| `/restore [file]` | Restore a file from automatic backups (`.agent_backups/`) |
+| `/status`, `/info` | Show active model, mode, session ID, and project path |
+| `/reset`, `/clear` | Clear conversation memory and start a fresh session |
+| `exit`, `quit` | Terminate the agent session |
+
+---
+
+## 🛡️ Safety & Backups
+
+- **File Backup**: Every call to `modify_file` makes a copy of the target file into `.agent_backups/<filename>.<timestamp>.bak` before modifying it.
+- **Restore Command**: Run `/restore <filename>` to inspect previous backups and restore cleanly with one click.
+- **Placeholder Shield**: Detects when an LLM hallucinated short placeholder text (`// TODO`, `/* rest of code */`, `<html>...</html>`) and rejects replacing full files with placeholders.
+- **Plan Enforcement**: In Plan Mode, writing files or running modifying commands is strictly rejected.
+
+---
+
+## 🔌 Creating Custom Plugins
+
+AgentFreeX tools are implemented as modular plugins implementing `PluginPort`:
+
+```python
+from agentfreex.plugins.base import PluginPort
+from agentfreex.core.models import DevelopmentMode
+from agentfreex.core.ports.ui_port import UIPort
+
+class MyCustomPlugin(PluginPort):
+    @property
+    def name(self) -> str:
+        return "my_custom_tool"
+
+    @property
+    def description(self) -> str:
+        return "Does something custom in the project"
+
+    @property
+    def parameters(self) -> dict:
+        return {
+            "type": "object",
+            "properties": {
+                "param1": {"type": "string", "description": "Parameter description"}
+            },
+            "required": ["param1"]
+        }
+
+    def execute(self, arguments: dict, mode: DevelopmentMode, ui: UIPort) -> str:
+        # Implementation logic here
+        return "Success"
+```
+
+Register your plugin in `local_agent.py`:
+```python
+plugin_registry.register_plugin(MyCustomPlugin())
+```
+
+---
+
+## 🧪 Testing
+
+Run the test suite using Python's standard `unittest`:
+```bash
+./.venv/bin/python3 -m unittest discover tests
+```
+
+---
+
+## 👤 Author
+
+Developed by **betobr12**  
+GitHub: [https://github.com/betobr12](https://github.com/betobr12)
+
+---
+
+## 📄 License
+
+This project is open-source and available under the [MIT License](LICENSE).
