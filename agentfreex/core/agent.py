@@ -4,10 +4,12 @@ import datetime
 import os
 from typing import Any, Dict, List, Optional
 from agentfreex.core.models import DevelopmentMode, Message, SessionMetadata, ToolCall
-from agentfreex.core.parsers import extract_files_from_markdown
+from agentfreex.core.parsers import extract_files_from_markdown, extract_plan_steps, has_code_blocks
 from agentfreex.core.ports.llm_port import LLMPort
 from agentfreex.core.ports.storage_port import BackupPort, ProjectStoragePort, SessionStoragePort
 from agentfreex.core.ports.ui_port import UIPort
+from agentfreex.core.repo_map import build_project_tree
+from agentfreex.core.safety import NEVER_EXECUTE_RULES
 from agentfreex.plugins.registry import PluginRegistry
 
 
@@ -41,10 +43,13 @@ class AgentCore:
     def get_system_prompt(self, mode: DevelopmentMode, project_dir: str) -> str:
         """Return strict system prompt tailored to the selected mode, project directory, and internet status."""
         dir_info = f" The target project root is '{project_dir}'." if project_dir else ""
+        project_tree = build_project_tree(project_dir) if project_dir else "(unknown)"
+        project_structure_section = f"\n\nPROJECT STRUCTURE:\n{project_tree}"
+
         internet_tool_info = (
-            "\n6. You have access to the `web_search` tool (powered by DuckDuckGo). "
-            "Use it whenever needed to search the web to understand user requests, look up official documentation, "
-            "find modern code examples, verify library syntax, or troubleshoot errors."
+            "\n7. You have access to the `web_search` tool (powered by DuckDuckGo). "
+            "Only use `web_search` when you need external documentation, library syntax, or error solutions; "
+            "after searching, you MUST still invoke `modify_file` to create or update the project files on disk."
             if self.internet_enabled
             else ""
         )
@@ -58,7 +63,8 @@ class AgentCore:
                 "You are a software architect. You may read files and run read-only commands "
                 f"(like ls, cat, git status) to understand the project.{dir_info}{plan_net} You are STRICTLY FORBIDDEN "
                 "from modifying files or running destructive commands. Your goal is to explore "
-                "and output a step-by-step markdown plan."
+                "and output a clear, numbered list of concrete steps (e.g., `1. Create/modify <file> - <short description>`)."
+                f"{project_structure_section}"
             )
         return (
             "You are an expert local AI developer agent running on Pop!_OS (Linux). "
@@ -70,27 +76,36 @@ class AgentCore:
             "NEVER output placeholders like '...' or '// rest of code' or '<html>...</html>' because `modify_file` replaces the entire file.\n"
             "3. Always use `read_file` first to inspect the existing code before making modifications.\n"
             "4. When running commands, call `execute_command`.\n"
-            f"5. Plan logically, handle errors gracefully, and explain your changes clearly.{internet_tool_info}"
+            "5. NEVER EXECUTE destructive OS, Git, or SQL commands (e.g., `rm -rf /`, `rm -rf ~`, `mkfs`, `dd` to `/dev/*`, fork bombs, `shutdown`/`reboot`, `chmod -R 777 /`, `curl ... | bash`, `iptables -F`, `git push --force`, `git reset --hard`, `git clean -fd`, `rm -rf .git`, `DROP DATABASE`, `DROP TABLE`, `TRUNCATE TABLE`, `DELETE`/`UPDATE` without `WHERE`).\n"
+            f"6. Plan logically, handle errors gracefully, and explain your changes clearly.{internet_tool_info}"
+            f"{project_structure_section}"
         )
 
-    def set_internet_enabled(self, enabled: bool) -> None:
+    def _refresh_system_prompt(self) -> None:
+        """Ensure index 0 has the latest system prompt for the active mode and project."""
+        fresh_prompt = self.get_system_prompt(self.mode, self.project_dir)
+        if self.messages and isinstance(self.messages[0], dict) and self.messages[0].get("role") == "system":
+            self.messages[0]["content"] = fresh_prompt
+        else:
+            self.messages.insert(0, {"role": "system", "content": fresh_prompt})
+
+    def set_internet_enabled(self, enabled: bool, notify: bool = True) -> None:
         """Toggle DuckDuckGo internet search and update LLM prompt and tools."""
         self.internet_enabled = enabled
         self.plugins.set_plugin_enabled("web_search", enabled)
-        new_system_prompt = self.get_system_prompt(self.mode, self.project_dir)
-        if self.messages and isinstance(self.messages[0], dict) and self.messages[0].get("role") == "system":
-            self.messages[0]["content"] = new_system_prompt
+        self._refresh_system_prompt()
 
-        status_str = "ENABLED" if enabled else "DISABLED"
-        detail = (
-            "You can now call the `web_search` tool to search DuckDuckGo for live documentation, answers, and libraries."
-            if enabled
-            else "The `web_search` tool is now disabled."
-        )
-        self.messages.append({
-            "role": "system",
-            "content": f"[SYSTEM NOTIFICATION]: DuckDuckGo Internet Search has been {status_str} by the user. {detail}",
-        })
+        if notify:
+            status_str = "ENABLED" if enabled else "DISABLED"
+            detail = (
+                "You can now call the `web_search` tool to search DuckDuckGo for live documentation, answers, and libraries."
+                if enabled
+                else "The `web_search` tool is now disabled."
+            )
+            self.messages.append({
+                "role": "user",
+                "content": f"[SYSTEM NOTIFICATION]: DuckDuckGo Internet Search has been {status_str} by the user. {detail}",
+            })
         self.save_state()
 
     def _update_system_prompt(self, new_mode: DevelopmentMode) -> None:
@@ -109,7 +124,7 @@ class AgentCore:
             else "Plan Mode. Write operations are blocked; focus on research and planning."
         )
         self.messages.append({
-            "role": "system",
+            "role": "user",
             "content": f"[SYSTEM NOTIFICATION]: The user switched mode to {new_mode.value.upper()} ({mode_desc}). Proceed accordingly."
         })
 
@@ -124,6 +139,76 @@ class AgentCore:
             internet_enabled=self.internet_enabled,
         )
 
+    @staticmethod
+    def _truncate_tool_output(
+        content: str,
+        max_chars: int = 3500,
+        head_chars: int = 1500,
+        tail_chars: int = 1500,
+    ) -> str:
+        """Truncate overly long tool outputs while keeping head and tail context."""
+        if not content or len(content) <= max_chars:
+            return content
+        omitted_chars = len(content) - (head_chars + tail_chars)
+        return (
+            f"{content[:head_chars]}"
+            f"\n... [TRUNCATED: {omitted_chars} chars omitted] ...\n"
+            f"{content[-tail_chars:]}"
+        )
+
+    def _get_pruned_messages(self) -> List[Dict[str, Any]]:
+        """Return a pruned and sanitized copy of messages for LLM calls.
+
+        Preserves index 0 (system prompt), keeps the last 3 tool outputs in full, replaces
+        older tool outputs with a compact placeholder, and converts any legacy mid-conversation
+        system messages or orphan tool messages to role 'user' so chat templates never break.
+        """
+        if not self.messages:
+            return []
+
+        tool_indices = [
+            idx for idx, msg in enumerate(self.messages)
+            if idx != 0 and isinstance(msg, dict) and msg.get("role") == "tool"
+        ]
+        keep_tool_indices = set(tool_indices[-3:])
+
+        pruned: List[Dict[str, Any]] = []
+        expecting_tool = False
+
+        for idx, msg in enumerate(self.messages):
+            if idx == 0:
+                pruned.append(msg)
+                continue
+
+            if not isinstance(msg, dict):
+                pruned.append(msg)
+                expecting_tool = False
+                continue
+
+            role = msg.get("role")
+            if role == "assistant":
+                expecting_tool = bool(msg.get("tool_calls"))
+                pruned.append(msg)
+            elif role == "tool":
+                pruned_msg = dict(msg)
+                if idx not in keep_tool_indices:
+                    pruned_msg["content"] = "[Previous tool output omitted to save context window]"
+                if not expecting_tool:
+                    # Convert orphan tool message (from legacy sessions) to user role
+                    pruned_msg["role"] = "user"
+                    pruned_msg.pop("name", None)
+                pruned.append(pruned_msg)
+            elif role == "system":
+                # Avoid mid-conversation system roles breaking local LLM templates
+                pruned_msg = dict(msg)
+                pruned_msg["role"] = "user"
+                pruned.append(pruned_msg)
+                expecting_tool = False
+            else:
+                pruned.append(msg)
+                expecting_tool = False
+        return pruned
+
     def _execute_direct_search(self, query: str) -> None:
         """Directly query DuckDuckGo, display results, and process with assistant."""
         self.ui.render_message(f"Searching DuckDuckGo for: '{query}'...", level="auto")
@@ -135,24 +220,72 @@ class AgentCore:
         res = plugin.execute({"query": query, "max_results": 5})
         self.ui.render_tool_output(f"web_search -> '{query}'", res.content)
 
+        truncated_results = self._truncate_tool_output(res.content)
+        action_hint = (
+            " If the request involves creating or modifying project files, invoke `modify_file` to write them to disk."
+            if self.mode in [DevelopmentMode.AUTO, DevelopmentMode.ACCEPT]
+            else ""
+        )
         prompt = (
             f"Here are the live DuckDuckGo web search results for '{query}':\n\n"
-            f"{res.content}\n\n"
-            "Please analyze these live search results to understand and answer the request thoroughly."
+            f"{truncated_results}\n\n"
+            f"Please analyze these live search results to understand and answer the request thoroughly.{action_hint}"
         )
         self.messages.append({"role": "user", "content": prompt})
         self.process_turn()
         self.save_state()
 
+    def _apply_markdown_safety_net(self, content: str) -> int:
+        """Parse and write markdown file code blocks when in AUTO or ACCEPT mode.
+
+        Returns the number of files detected and dispatched.
+        """
+        if self.mode not in [DevelopmentMode.AUTO, DevelopmentMode.ACCEPT] or not content:
+            return 0
+
+        detected_files = extract_files_from_markdown(content)
+        if not detected_files:
+            return 0
+
+        self.ui.render_message(
+            f"Auto-detected {len(detected_files)} project file(s) in response. Writing to disk...",
+            level="auto",
+        )
+        abs_proj = os.path.abspath(self.project_dir) if self.project_dir else ""
+        for fpath, fcontent in detected_files:
+            # Guard against models outputting leading '/' for project-relative paths (e.g., '/index.html')
+            if fpath.startswith("/") and abs_proj and not os.path.abspath(fpath).startswith(abs_proj):
+                fpath = fpath.lstrip("/")
+            fake_tc = ToolCall(
+                name="modify_file",
+                arguments={"filepath": fpath, "content": fcontent},
+            )
+            res_content = self.plugins.dispatch(fake_tc, self.mode, self.ui)
+            self.ui.render_tool_output(f"modify_file -> {fpath}", res_content)
+            truncated_res = self._truncate_tool_output(res_content)
+            self.messages.append({
+                "role": "user",
+                "content": f"[SYSTEM NOTICE]: Auto-extracted and wrote '{fpath}' to disk. Result: {truncated_res}",
+            })
+        return len(detected_files)
+
     def process_turn(self, max_iterations: int = 10) -> None:
         """Run an iterative agent turn with tool execution."""
+        if self.project_dir and os.path.isdir(self.project_dir):
+            try:
+                if os.path.abspath(os.getcwd()) != os.path.abspath(self.project_dir):
+                    os.chdir(self.project_dir)
+            except OSError:
+                pass
+
         callable_tools = self.plugins.get_callable_tools()
+        nudged_for_write = False
 
         for _ in range(max_iterations):
             try:
                 assistant_msg, tool_calls = self.llm.chat(
                     model=self.model,
-                    messages=self.messages,
+                    messages=self._get_pruned_messages(),
                     tools=callable_tools,
                 )
             except Exception as e:
@@ -161,40 +294,57 @@ class AgentCore:
 
             if tool_calls:
                 self.messages.append(assistant_msg.to_dict())
+                has_native_tool_calls = bool(assistant_msg.tool_calls)
 
                 for tc in tool_calls:
                     result_content = self.plugins.dispatch(tc, self.mode, self.ui)
                     self.ui.render_tool_output(tc.name, result_content)
-                    self.messages.append({
-                        "role": "tool",
-                        "content": result_content,
-                        "name": tc.name,
-                    })
+                    truncated_result = self._truncate_tool_output(result_content)
+                    if has_native_tool_calls:
+                        self.messages.append({
+                            "role": "tool",
+                            "content": truncated_result,
+                            "name": tc.name,
+                        })
+                    else:
+                        # Avoid orphan role:"tool" when tool call came from text-JSON fallback
+                        self.messages.append({
+                            "role": "user",
+                            "content": (
+                                f"[TOOL RESULT ({tc.name})]:\n{truncated_result}\n\n"
+                                "Proceed with completing the task (call `modify_file` to create or update project files on disk if needed)."
+                            ),
+                        })
+
+                if not any(tc.name == "modify_file" for tc in tool_calls):
+                    self._apply_markdown_safety_net(assistant_msg.content)
             else:
                 self.ui.render_assistant_response(assistant_msg.content)
                 self.messages.append(assistant_msg.to_dict())
+                written_count = self._apply_markdown_safety_net(assistant_msg.content)
 
-                # Safety Net: If model is in AUTO or ACCEPT mode and outputted code blocks for files
-                # instead of calling modify_file, parse and write them to disk.
-                if self.mode in [DevelopmentMode.AUTO, DevelopmentMode.ACCEPT]:
-                    detected_files = extract_files_from_markdown(assistant_msg.content)
-                    if detected_files:
-                        self.ui.render_message(
-                            f"Auto-detected {len(detected_files)} project file(s) in response. Writing to disk...",
-                            level="auto",
-                        )
-                        for fpath, fcontent in detected_files:
-                            fake_tc = ToolCall(
-                                name="modify_file",
-                                arguments={"filepath": fpath, "content": fcontent},
-                            )
-                            res_content = self.plugins.dispatch(fake_tc, self.mode, self.ui)
-                            self.ui.render_tool_output(f"modify_file -> {fpath}", res_content)
-                            self.messages.append({
-                                "role": "tool",
-                                "content": res_content,
-                                "name": "modify_file",
-                            })
+                # If model printed raw code without any filename in AUTO/ACCEPT mode,
+                # nudge it once to invoke modify_file so files actually get created on disk.
+                if (
+                    written_count == 0
+                    and not nudged_for_write
+                    and self.mode in [DevelopmentMode.AUTO, DevelopmentMode.ACCEPT]
+                    and has_code_blocks(assistant_msg.content)
+                ):
+                    nudged_for_write = True
+                    self.ui.render_message(
+                        "Code printed in chat without saving to disk. Requesting model to call modify_file...",
+                        level="auto",
+                    )
+                    self.messages.append({
+                        "role": "user",
+                        "content": (
+                            "[SYSTEM NOTICE]: You printed code in chat instead of saving it to disk. "
+                            "You MUST call the `modify_file` tool right now with the exact `filepath` and complete `content` "
+                            "to create or update the file(s) in the project folder."
+                        ),
+                    })
+                    continue
                 break
 
     def start(self) -> None:
@@ -237,8 +387,7 @@ class AgentCore:
             self.mode = mode
             if model_loaded:
                 self.model = model_loaded
-            if net_loaded:
-                self.set_internet_enabled(True)
+            self.set_internet_enabled(net_loaded, notify=False)
             self.ui.render_message(
                 f"Loaded session '{self.session_id}' in {self.mode.value.upper()} mode ({len(self.messages)} messages).",
                 level="success",
@@ -307,10 +456,9 @@ class AgentCore:
 
             # Command: /seek or /search
             if (
-                user_input.lower().startswith("/seek")
-                or user_input.lower().startswith("seek")
-                or user_input.lower().startswith("/search")
-                or user_input.lower().startswith("search")
+                user_input.lower() in ["/seek", "/search", "seek"]
+                or user_input.lower().startswith("/seek ")
+                or user_input.lower().startswith("/search ")
             ):
                 parts = user_input.split(maxsplit=1)
                 query = parts[1].strip() if len(parts) > 1 else ""
@@ -382,7 +530,7 @@ class AgentCore:
                         self.mode = mode
                         if model_loaded:
                             self.model = model_loaded
-                        self.set_internet_enabled(net_loaded)
+                        self.set_internet_enabled(net_loaded, notify=False)
                         self.ui.render_message(
                             f"Loaded session '{self.session_id}' ({len(self.messages)} msgs)",
                             level="success",
@@ -428,7 +576,7 @@ class AgentCore:
                     self.mode = mode
                     if model_loaded:
                         self.model = model_loaded
-                    self.set_internet_enabled(net_loaded)
+                    self.set_internet_enabled(net_loaded, notify=False)
                     self.ui.render_message(
                         f"Switched to session: {self.session_id} ({len(self.messages)} msgs, Mode: {self.mode.value.upper()})",
                         level="success",
@@ -436,11 +584,16 @@ class AgentCore:
                 continue
 
             # Command: /restore
-            if user_input.lower().startswith("/restore") or user_input.lower().startswith("restore"):
+            if user_input.lower() in ["/restore", "restore"] or user_input.lower().startswith("/restore "):
                 parts = user_input.split(maxsplit=1)
                 target = parts[1].strip() if len(parts) > 1 else None
                 res = self.backup.restore_file(target)
                 print(f"\n{res}")
+                continue
+
+            # Command: /safety
+            if user_input.lower() in ["/safety", "/rules", "safety"]:
+                self.ui.render_safety_rules(NEVER_EXECUTE_RULES)
                 continue
 
             # Command: /status
@@ -497,14 +650,34 @@ class AgentCore:
                         f"Plan accepted! Starting project creation and modification in {self.mode.value.upper()} mode...",
                         level="auto",
                     )
-                    auto_instruction = (
-                        "The plan below has been approved. Execute this exact plan now.\n\n"
-                        f"### APPROVED PLAN:\n{self.last_plan}\n\n"
-                        "INSTRUCTIONS:\n"
-                        "1. Call `modify_file` for each file specified in the approved plan to write them to disk.\n"
-                        "2. Do NOT change the plan or switch technologies.\n"
-                        "3. Begin creating the files immediately."
-                    )
-                    self.messages.append({"role": "user", "content": auto_instruction})
-                    self.process_turn()
-                    self.save_state()
+                    steps = extract_plan_steps(self.last_plan)
+                    if steps:
+                        total_steps = len(steps)
+                        for idx, step in enumerate(steps, start=1):
+                            self.ui.render_message(
+                                f"Executing step {idx}/{total_steps}: {step}",
+                                level="auto",
+                            )
+                            step_instruction = (
+                                f"Execute ONLY Step {idx} of {total_steps} from the approved plan:\n"
+                                f"STEP: {step}\n\n"
+                                "INSTRUCTIONS:\n"
+                                "1. Focus strictly on completing this single step now.\n"
+                                "2. Call `modify_file` (with complete file content) or `execute_command` as needed.\n"
+                                "3. Do NOT jump ahead to later steps."
+                            )
+                            self.messages.append({"role": "user", "content": step_instruction})
+                            self.process_turn()
+                            self.save_state()
+                    else:
+                        auto_instruction = (
+                            "The plan below has been approved. Execute this exact plan now.\n\n"
+                            f"### APPROVED PLAN:\n{self.last_plan}\n\n"
+                            "INSTRUCTIONS:\n"
+                            "1. Call `modify_file` for each file specified in the approved plan to write them to disk.\n"
+                            "2. Do NOT change the plan or switch technologies.\n"
+                            "3. Begin creating the files immediately."
+                        )
+                        self.messages.append({"role": "user", "content": auto_instruction})
+                        self.process_turn()
+                        self.save_state()

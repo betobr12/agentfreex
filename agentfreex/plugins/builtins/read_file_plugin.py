@@ -44,7 +44,13 @@ class ReadFilePlugin(BaseToolPlugin):
         return True, None
 
     def execute(self, args: Dict[str, Any]) -> ToolResult:
-        filepath = args.get("filepath", "")
+        filepath = (
+            args.get("filepath")
+            or args.get("file_path")
+            or args.get("path")
+            or args.get("filename")
+            or ""
+        )
         if not filepath:
             return ToolResult(tool_name=self.name, content="Error: 'filepath' argument is required.", success=False)
         output = read_file(str(filepath))

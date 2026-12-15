@@ -103,3 +103,8 @@ class UIPort(ABC):
     def render_message(self, message: str, level: str = "info") -> None:
         """Render a system status or notification message."""
         pass
+
+    @abstractmethod
+    def render_safety_rules(self, rules: List[Any]) -> None:
+        """Display the list of 'never execute' destructive action rules."""
+        pass

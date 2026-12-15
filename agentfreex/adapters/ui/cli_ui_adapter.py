@@ -42,6 +42,7 @@ class CLIUIAdapter(UIPort):
         print(" /projects         - List, switch, register, or remove projects")
         print(" /sessions         - List saved sessions and switch between them")
         print(" /restore [file]   - Restore a file from automatic backup (.agent_backups)")
+        print(" /safety           - Show 'Never Execute' destructive command guardrails")
         print(" /mode, mode       - Switch mode between Plan, Accept, and Auto")
         print(" /plan, plan       - Switch immediately to Plan Mode (read-only)")
         print(" /status, /info    - Show current model, mode, session, and project path")
@@ -473,3 +474,17 @@ class CLIUIAdapter(UIPort):
             print(f"{ANSI_RED_BOLD}[ERROR]{ANSI_RESET} {message}")
         else:
             print(f"{message}")
+
+    def render_safety_rules(self, rules: List[Any]) -> None:
+        print("\n" + "=" * 65)
+        print(f" {ANSI_RED_BOLD}🛡️  NEVER EXECUTE - DESTRUCTIVE COMMAND GUARDRAILS{ANSI_RESET}")
+        print("=" * 65)
+        print(" These commands are strictly blocked in ALL modes (Plan, Accept, Auto):\n")
+        current_cat = None
+        for idx, rule in enumerate(rules, start=1):
+            if rule.category != current_cat:
+                current_cat = rule.category
+                print(f" {ANSI_YELLOW_BOLD}[{current_cat}]{ANSI_RESET}")
+            print(f"   {idx:2d}. {rule.rule_id}: {rule.description}")
+            print(f"       {ANSI_GRAY}Blocked e.g.: {rule.example}{ANSI_RESET}")
+        print("=" * 65)

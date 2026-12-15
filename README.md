@@ -154,6 +154,7 @@ Type these commands directly in the `[User]:` prompt:
 | `/mode`, `mode` | Switch mode between Plan, Accept, and Auto |
 | `/plan`, `plan` | Instantly switch to Plan Mode (read-only research & planning) |
 | `/restore [file]` | Restore a file from automatic backups (`.agent_backups/`) |
+| `/safety`, `/rules` | Display the list of 'Never Execute' destructive command guardrails |
 | `/status`, `/info` | Show active model, mode, internet status, session ID, and project path |
 | `/reset`, `/clear` | Clear conversation memory and start a fresh session |
 | `exit`, `quit` | Terminate the agent session |
@@ -203,6 +204,17 @@ Switch between different Ollama models without restarting your session:
 
 ## 🛡️ Safety & Backups
 
+- **"Never Execute" Destructive Command Guardrails (`/safety`)**: Strictly blocks catastrophic OS, filesystem, disk, power, permission, and network commands across **all** modes (`Plan`, `Accept`, and `Auto`):
+  - **Filesystem Destruction**: `rm -rf /`, `rm -rf /*`, `rm -rf ~`, `rm -rf $HOME`, `rm --no-preserve-root`, `find / -delete`, `mv /* /dev/null`
+  - **Disk & Partition Destruction**: `mkfs*`, `wipefs`, `fdisk`, `parted`, `dd ... of=/dev/*`, `> /dev/sda`
+  - **Fork Bombs**: `:(){ :|:& };:` and infinite background loops
+  - **System Power Disruption**: `shutdown`, `reboot`, `poweroff`, `halt`, `systemctl poweroff|reboot`
+  - **Permission Sabotage**: `chmod -R 777 /`, `chown -R ... /`, `chmod 000 /`
+  - **Remote Code Execution**: `curl ... | bash`, `wget ... | sh`
+  - **Kernel & Critical File Sabotage**: `> /proc/sysrq-trigger`, `> /etc/passwd|shadow|sudoers`
+  - **Mass Process & Firewall Lockout**: `kill -9 -1`, `killall5`, `iptables -F`, `ufw disable`
+  - **Git Destruction**: `git push --force` / `-f`, `git push origin --delete main`, `git reset --hard`, `git clean -fd`, `git checkout -- .`, `git restore .`, `git branch -D`, `git filter-branch`, `git reflog expire --expire=now`, `rm -rf .git`
+  - **SQL Destruction**: `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE`, `TRUNCATE TABLE`, `DELETE FROM <table>` (without `WHERE`), `UPDATE <table> SET ...` (without `WHERE`)
 - **File Backup**: Every call to `modify_file` makes a copy of the target file into `.agent_backups/<filename>.<timestamp>.bak` before modifying it.
 - **Restore Command**: Run `/restore <filename>` to inspect previous backups and restore cleanly with one click.
 - **Placeholder Shield**: Detects when an LLM hallucinated short placeholder text (`// TODO`, `/* rest of code */`, `<html>...</html>`) and rejects replacing full files with placeholders.
