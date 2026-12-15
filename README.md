@@ -15,6 +15,11 @@
 
 Built from the ground up using **Ports and Adapters (Hexagonal Architecture)** combined with a **Modular Plugin Architecture**, AgentFreeX cleanly isolates its domain core from LLM runtimes, storage mechanisms, UI presentations, and external tools.
 
+> [!CAUTION]
+> **Important Notice & Disclaimer:**  
+> AgentFreeX can autonomously modify files and execute terminal commands on your system. **Its usage should be strictly restricted to an isolated development environment inside a Virtual Machine (VM)** (never on production systems or critical host machines).  
+> Despite built-in safety guardrails and automatic backups, AI models can behave unpredictably. **Use this tool at your own risk — the author is not responsible for any data loss, system damage, security issues, or any other problems caused by the agent.**
+
 ---
 
 ## 🚀 Key Features
@@ -264,7 +269,7 @@ plugin_registry.register_plugin(MyCustomPlugin())
 
 ## 🧪 Testing
 
-Run the automated test suite (18 unit & integration tests) using Python's standard `unittest`:
+Run the automated test suite (35 unit & integration tests) using Python's standard `unittest`:
 ```bash
 ./.venv/bin/python3 -m unittest discover tests
 ```
