@@ -209,6 +209,20 @@ class TestProjectsIntegration(unittest.TestCase):
         self.assertIn("Successfully wrote", res)
         self.assertTrue(os.path.exists(target))
 
+    def test_prompt_user_input_shows_active_mode(self):
+        with patch("builtins.input", return_value="hello") as mock_input:
+            self.ui.prompt_user_input(internet_enabled=False, mode=DevelopmentMode.ACCEPT)
+            prompt_str = mock_input.call_args[0][0]
+            self.assertIn("User", prompt_str)
+            self.assertIn("ACCEPT", prompt_str)
+            self.assertNotIn("Internet ON", prompt_str)
+
+        with patch("builtins.input", return_value="hi") as mock_input:
+            self.ui.prompt_user_input(internet_enabled=True, mode=DevelopmentMode.AUTO)
+            prompt_str = mock_input.call_args[0][0]
+            self.assertIn("AUTO", prompt_str)
+            self.assertIn("Internet ON", prompt_str)
+
 
 if __name__ == "__main__":
     unittest.main()

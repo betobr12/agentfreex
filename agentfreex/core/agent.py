@@ -456,7 +456,7 @@ class AgentCore:
 
         # Main Chat Loop
         while True:
-            user_input = self.ui.prompt_user_input(self.internet_enabled)
+            user_input = self.ui.prompt_user_input(self.internet_enabled, self.mode)
             if not user_input:
                 continue
 

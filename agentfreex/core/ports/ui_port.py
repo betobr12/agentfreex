@@ -95,7 +95,11 @@ class UIPort(ABC):
         pass
 
     @abstractmethod
-    def prompt_user_input(self, internet_enabled: bool = False) -> str:
+    def prompt_user_input(
+        self,
+        internet_enabled: bool = False,
+        mode: Optional[DevelopmentMode] = None,
+    ) -> str:
         """Prompt user for the next message/command."""
         pass
 

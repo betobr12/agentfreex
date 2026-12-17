@@ -480,8 +480,23 @@ class CLIUIAdapter(UIPort):
     def render_assistant_response(self, content: str) -> None:
         print(f"\n[{ANSI_MAGENTA_BOLD}🤖 Assistant{ANSI_RESET}]:\n{content}")
 
-    def prompt_user_input(self, internet_enabled: bool = False) -> str:
-        prompt_tag = f"[{ANSI_CYAN_BOLD}User | 🌐 Internet ON{ANSI_RESET}]: " if internet_enabled else "[User]: "
+    def prompt_user_input(
+        self,
+        internet_enabled: bool = False,
+        mode: Optional[DevelopmentMode] = None,
+    ) -> str:
+        parts = ["User"]
+        if mode is not None:
+            mode_label = mode.value.upper()
+            if mode == DevelopmentMode.ACCEPT:
+                parts.append(f"{ANSI_YELLOW_BOLD}{mode_label}{ANSI_RESET}")
+            elif mode == DevelopmentMode.AUTO:
+                parts.append(f"{ANSI_GREEN_BOLD}{mode_label}{ANSI_RESET}")
+            else:
+                parts.append(f"{ANSI_CYAN_BOLD}{mode_label}{ANSI_RESET}")
+        if internet_enabled:
+            parts.append(f"{ANSI_CYAN_BOLD}🌐 Internet ON{ANSI_RESET}")
+        prompt_tag = f"[{' | '.join(parts)}]: "
         try:
             return input(f"\n{prompt_tag}").strip()
         except (KeyboardInterrupt, EOFError):
