@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
-from agentfreex.core.models import DevelopmentMode, ProjectMetadata, SessionMetadata
+from agentfreex.core.models import BackupEntry, DevelopmentMode, ProjectMetadata, SessionMetadata
 
 
 class UIPort(ABC):
@@ -108,3 +108,11 @@ class UIPort(ABC):
     def render_safety_rules(self, rules: List[Any]) -> None:
         """Display the list of 'never execute' destructive action rules."""
         pass
+
+    def prompt_backup_limit(self, total_available: int, default_limit: int = 10) -> Optional[int]:
+        """Prompt user for how many backup entries to display in /line_of_time."""
+        return min(total_available, default_limit)
+
+    def prompt_backup_timeline_selection(self, backups: List[BackupEntry]) -> Optional[BackupEntry]:
+        """Display numbered backup timeline and let user pick one to recover."""
+        return None

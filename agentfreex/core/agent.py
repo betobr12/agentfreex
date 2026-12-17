@@ -6,10 +6,12 @@ from typing import Any, Dict, List, Optional
 from agentfreex.core.models import DevelopmentMode, Message, SessionMetadata, ToolCall
 from agentfreex.core.parsers import extract_files_from_markdown, extract_plan_steps, has_code_blocks
 from agentfreex.core.ports.llm_port import LLMPort
+from agentfreex.core.ports.search_port import SearchPort
 from agentfreex.core.ports.storage_port import BackupPort, ProjectStoragePort, SessionStoragePort
 from agentfreex.core.ports.ui_port import UIPort
 from agentfreex.core.repo_map import build_project_tree
 from agentfreex.core.safety import NEVER_EXECUTE_RULES
+from agentfreex.core.skills import ResearchToCodeSkill
 from agentfreex.plugins.registry import PluginRegistry
 
 
@@ -24,6 +26,7 @@ class AgentCore:
         ui: UIPort,
         plugins: PluginRegistry,
         project_storage: ProjectStoragePort,
+        search: Optional[SearchPort] = None,
     ):
         self.llm = llm
         self.storage = storage
@@ -31,6 +34,11 @@ class AgentCore:
         self.ui = ui
         self.plugins = plugins
         self.project_storage = project_storage
+        if search is not None:
+            self.search: Optional[SearchPort] = search
+        else:
+            web_plugin = plugins.get_plugin("web_search")
+            self.search = getattr(web_plugin, "search_adapter", None) if web_plugin else None
 
         self.model: str = ""
         self.mode: DevelopmentMode = DevelopmentMode.PLAN
@@ -347,6 +355,42 @@ class AgentCore:
                     continue
                 break
 
+    def _execute_approved_plan(self, plan_text: str, research_context: str = "") -> None:
+        """Execute an approved plan step by step, falling back to single-turn if unnumbered."""
+        steps = extract_plan_steps(plan_text)
+        context_block = f"\n\n### RESEARCH CONTEXT:\n{research_context}\n" if research_context else ""
+
+        if steps:
+            total_steps = len(steps)
+            for idx, step in enumerate(steps, start=1):
+                self.ui.render_message(
+                    f"Executing step {idx}/{total_steps}: {step}",
+                    level="auto",
+                )
+                step_instruction = (
+                    f"Execute ONLY Step {idx} of {total_steps} from the approved plan:\n"
+                    f"STEP: {step}{context_block}\n\n"
+                    "INSTRUCTIONS:\n"
+                    "1. Focus strictly on completing this single step now.\n"
+                    "2. Write complete, clean, working code using `modify_file` (or `execute_command` if needed).\n"
+                    "3. Do NOT jump ahead to later steps."
+                )
+                self.messages.append({"role": "user", "content": step_instruction})
+                self.process_turn()
+                self.save_state()
+        else:
+            auto_instruction = (
+                "The plan below has been approved. Execute this exact plan now.\n\n"
+                f"### APPROVED PLAN:\n{plan_text}{context_block}\n\n"
+                "INSTRUCTIONS:\n"
+                "1. Call `modify_file` for each file specified in the approved plan to write them to disk.\n"
+                "2. Do NOT change the plan or switch technologies.\n"
+                "3. Begin creating the files immediately."
+            )
+            self.messages.append({"role": "user", "content": auto_instruction})
+            self.process_turn()
+            self.save_state()
+
     def start(self) -> None:
         """Run the interactive boot sequence and main chat loop."""
         self.ui.render_banner()
@@ -591,6 +635,37 @@ class AgentCore:
                 print(f"\n{res}")
                 continue
 
+            # Command: /line_of_time [limit]
+            if (
+                user_input.lower() in ["/line_of_time", "line_of_time", "/timeline"]
+                or user_input.lower().startswith("/line_of_time ")
+                or user_input.lower().startswith("/timeline ")
+            ):
+                all_backups = self.backup.list_backups()
+                if not all_backups:
+                    self.ui.render_message("No backups found in .agent_backups.", level="info")
+                    continue
+
+                parts = user_input.split(maxsplit=1)
+                arg = parts[1].strip().lower() if len(parts) > 1 else ""
+                if arg == "all":
+                    limit: Optional[int] = len(all_backups)
+                elif arg.isdigit() and int(arg) >= 1:
+                    limit = min(int(arg), len(all_backups))
+                else:
+                    limit = self.ui.prompt_backup_limit(len(all_backups))
+
+                if limit is None:
+                    continue
+
+                shown = all_backups[:limit]
+                chosen = self.ui.prompt_backup_timeline_selection(shown)
+                if chosen:
+                    res = self.backup.restore_backup_entry(chosen)
+                    level = "success" if res.startswith("[✓]") else "error"
+                    self.ui.render_message(res, level=level)
+                continue
+
             # Command: /safety
             if user_input.lower() in ["/safety", "/rules", "safety"]:
                 self.ui.render_safety_rules(NEVER_EXECUTE_RULES)
@@ -629,6 +704,46 @@ class AgentCore:
                     self.save_state()
                 continue
 
+            # Command: /research [task]
+            if user_input.lower() in ["/research", "research"] or user_input.lower().startswith("/research "):
+                parts = user_input.split(maxsplit=1)
+                task = parts[1].strip() if len(parts) > 1 else ""
+                if not task:
+                    try:
+                        task = input("Enter feature/task to research and build (or press Enter to cancel): ").strip()
+                    except (KeyboardInterrupt, EOFError):
+                        continue
+                    if not task:
+                        continue
+
+                if not self.search:
+                    self.ui.render_message("No search adapter configured for /research.", level="error")
+                    continue
+
+                if not self.internet_enabled:
+                    self.set_internet_enabled(True, notify=False)
+                    self.ui.render_message("Auto-enabled DuckDuckGo search for Research-to-Code.", level="success")
+
+                skill = ResearchToCodeSkill(llm=self.llm, search=self.search, ui=self.ui)
+                result = skill.run(task=task, model=self.model, project_dir=self.project_dir)
+                self.last_plan = result.plan
+                self.ui.render_assistant_response(
+                    f"### Research-to-Code Plan\n\n**Requirements:**\n{result.requirements}\n\n**Plan:**\n{result.plan}"
+                )
+
+                exec_mode = self.mode
+                if self.mode == DevelopmentMode.PLAN:
+                    exec_mode = self.ui.prompt_plan_execution(self.mode)
+                    if exec_mode in [DevelopmentMode.AUTO, DevelopmentMode.ACCEPT]:
+                        self._update_system_prompt(exec_mode)
+                        self.save_state()
+
+                if exec_mode in [DevelopmentMode.AUTO, DevelopmentMode.ACCEPT]:
+                    self.ui.render_message("Step 5/5: Generating complete code from researched plan...", level="auto")
+                    research_ctx = ResearchToCodeSkill.format_research_context(result.sources)
+                    self._execute_approved_plan(result.plan, research_context=research_ctx)
+                continue
+
             # Standard chat interaction
             self.messages.append({"role": "user", "content": user_input})
             self.process_turn()
@@ -650,34 +765,4 @@ class AgentCore:
                         f"Plan accepted! Starting project creation and modification in {self.mode.value.upper()} mode...",
                         level="auto",
                     )
-                    steps = extract_plan_steps(self.last_plan)
-                    if steps:
-                        total_steps = len(steps)
-                        for idx, step in enumerate(steps, start=1):
-                            self.ui.render_message(
-                                f"Executing step {idx}/{total_steps}: {step}",
-                                level="auto",
-                            )
-                            step_instruction = (
-                                f"Execute ONLY Step {idx} of {total_steps} from the approved plan:\n"
-                                f"STEP: {step}\n\n"
-                                "INSTRUCTIONS:\n"
-                                "1. Focus strictly on completing this single step now.\n"
-                                "2. Call `modify_file` (with complete file content) or `execute_command` as needed.\n"
-                                "3. Do NOT jump ahead to later steps."
-                            )
-                            self.messages.append({"role": "user", "content": step_instruction})
-                            self.process_turn()
-                            self.save_state()
-                    else:
-                        auto_instruction = (
-                            "The plan below has been approved. Execute this exact plan now.\n\n"
-                            f"### APPROVED PLAN:\n{self.last_plan}\n\n"
-                            "INSTRUCTIONS:\n"
-                            "1. Call `modify_file` for each file specified in the approved plan to write them to disk.\n"
-                            "2. Do NOT change the plan or switch technologies.\n"
-                            "3. Begin creating the files immediately."
-                        )
-                        self.messages.append({"role": "user", "content": auto_instruction})
-                        self.process_turn()
-                        self.save_state()
+                    self._execute_approved_plan(self.last_plan)

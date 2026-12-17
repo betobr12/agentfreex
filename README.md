@@ -153,12 +153,14 @@ Type these commands directly in the `[User]:` prompt:
 | `/disable_internet` | Disable live web search (offline mode) |
 | `/internet` | Toggle live internet search on or off |
 | `/seek [query]`, `/search [query]` | Search DuckDuckGo directly (inline or interactive prompt), auto-enables internet, and answers query |
+| `/research [task]` | Run the 5-step Research-to-Code skill (deconstruct, search, clean, plan, build) |
 | `/models`, `models` | List all local Ollama models and switch active model on the fly |
 | `/projects`, `projects` | List registered projects, switch active project, add new alias/path, or remove |
 | `/sessions`, `sessions` | List saved sessions for active project and switch between them |
 | `/mode`, `mode` | Switch mode between Plan, Accept, and Auto |
 | `/plan`, `plan` | Instantly switch to Plan Mode (read-only research & planning) |
 | `/restore [file]` | Restore a file from automatic backups (`.agent_backups/`) |
+| `/line_of_time [n]` | Define how many backups to view, list numbered timeline snapshots, and select one to recover |
 | `/safety`, `/rules` | Display the list of 'Never Execute' destructive command guardrails |
 | `/status`, `/info` | Show active model, mode, internet status, session ID, and project path |
 | `/reset`, `/clear` | Clear conversation memory and start a fresh session |
@@ -269,7 +271,7 @@ plugin_registry.register_plugin(MyCustomPlugin())
 
 ## 🧪 Testing
 
-Run the automated test suite (35 unit & integration tests) using Python's standard `unittest`:
+Run the automated test suite (42 unit & integration tests) using Python's standard `unittest`:
 ```bash
 ./.venv/bin/python3 -m unittest discover tests
 ```

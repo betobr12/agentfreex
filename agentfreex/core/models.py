@@ -79,3 +79,13 @@ class ProjectMetadata:
     path: str
     registered_at: str
 
+
+@dataclass
+class BackupEntry:
+    """Metadata describing a single timestamped backup snapshot."""
+    backup_filename: str
+    original_filename: str
+    timestamp: str
+    backup_path: str
+    size_bytes: int = 0
+

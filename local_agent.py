@@ -58,6 +58,7 @@ def main():
         ui=ui_adapter,
         plugins=plugin_registry,
         project_storage=project_storage_adapter,
+        search=search_adapter,
     )
 
     # 4. Run application

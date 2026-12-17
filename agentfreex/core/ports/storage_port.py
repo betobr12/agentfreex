@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
-from agentfreex.core.models import DevelopmentMode, ProjectMetadata, SessionMetadata
+from agentfreex.core.models import BackupEntry, DevelopmentMode, ProjectMetadata, SessionMetadata
 
 
 class ProjectStoragePort(ABC):
@@ -70,3 +70,11 @@ class BackupPort(ABC):
     def restore_file(self, filepath: Optional[str] = None) -> str:
         """Restore the latest backup of a file or list backups."""
         pass
+
+    def list_backups(self, limit: Optional[int] = None, filepath: Optional[str] = None) -> List[BackupEntry]:
+        """List chronological backup snapshots (newest first)."""
+        return []
+
+    def restore_backup_entry(self, entry: BackupEntry, target_path: Optional[str] = None) -> str:
+        """Restore a specific BackupEntry snapshot."""
+        return "Error: Timeline restore is not supported by this backup adapter."

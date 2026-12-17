@@ -13,7 +13,7 @@ from agentfreex.adapters.ui.ansi import (
     ANSI_RED_BOLD,
     ANSI_GRAY,
 )
-from agentfreex.core.models import DevelopmentMode, ProjectMetadata, SessionMetadata
+from agentfreex.core.models import BackupEntry, DevelopmentMode, ProjectMetadata, SessionMetadata
 from agentfreex.core.ports.ui_port import UIPort
 
 
@@ -38,10 +38,12 @@ class CLIUIAdapter(UIPort):
         print(" /enable_internet  - Enable DuckDuckGo web search to research online")
         print(" /disable_internet - Disable DuckDuckGo web search")
         print(" /seek <query>     - Search DuckDuckGo directly and answer query")
+        print(" /research [task]  - Research-to-Code skill (search, clean, plan, build)")
         print(" /models           - List and switch between local Ollama models")
         print(" /projects         - List, switch, register, or remove projects")
         print(" /sessions         - List saved sessions and switch between them")
         print(" /restore [file]   - Restore a file from automatic backup (.agent_backups)")
+        print(" /line_of_time [n] - Browse numbered backup timeline and recover a snapshot")
         print(" /safety           - Show 'Never Execute' destructive command guardrails")
         print(" /mode, mode       - Switch mode between Plan, Accept, and Auto")
         print(" /plan, plan       - Switch immediately to Plan Mode (read-only)")
@@ -415,7 +417,18 @@ class CLIUIAdapter(UIPort):
                 return new_mode
         return current_mode
 
+    @staticmethod
+    def _flush_stdin() -> None:
+        """Discard stale buffered keypresses/newlines before critical interactive prompts."""
+        try:
+            if sys.stdin and sys.stdin.isatty():
+                import termios
+                termios.tcflush(sys.stdin, termios.TCIFLUSH)
+        except Exception:
+            pass
+
     def prompt_plan_execution(self, current_mode: DevelopmentMode) -> DevelopmentMode:
+        self._flush_stdin()
         print("\n" + "=" * 55)
         print(" 📋 PLAN CREATED - DO YOU WANT TO EXECUTE THIS PLAN?")
         print("=" * 55)
@@ -444,12 +457,22 @@ class CLIUIAdapter(UIPort):
             print("[!] Invalid choice. Please enter 1, 2, or 3.")
 
     def prompt_tool_approval(self, tool_name: str, args: Dict[str, Any]) -> bool:
-        print(f"\n[{ANSI_YELLOW_BOLD}⚠️ Agent wants to execute: {tool_name} with args: {args}{ANSI_RESET}]")
-        try:
-            approval = input("Allow execution? [y/N]: ").strip().lower()
-        except (KeyboardInterrupt, EOFError):
-            return False
-        return approval in ["y", "yes"]
+        self._flush_stdin()
+        display_args = {
+            k: (f"<{len(v)} chars>" if isinstance(v, str) and len(v) > 120 else v)
+            for k, v in (args or {}).items()
+        }
+        print(f"\n[{ANSI_YELLOW_BOLD}⚠️ Agent wants to execute: {tool_name} with args: {display_args}{ANSI_RESET}]")
+        while True:
+            try:
+                approval = input("Allow execution? [y/n]: ").strip().lower()
+            except (KeyboardInterrupt, EOFError):
+                return False
+            if approval in ["y", "yes"]:
+                return True
+            if approval in ["n", "no"]:
+                return False
+            print("[!] Please enter 'y' to allow or 'n' to deny.")
 
     def render_tool_output(self, tool_name: str, result: str) -> None:
         print(f"[{ANSI_CYAN_BOLD}Tool Output ({tool_name}){ANSI_RESET}]:\n{result}\n" + "-" * 40)
@@ -488,3 +511,56 @@ class CLIUIAdapter(UIPort):
             print(f"   {idx:2d}. {rule.rule_id}: {rule.description}")
             print(f"       {ANSI_GRAY}Blocked e.g.: {rule.example}{ANSI_RESET}")
         print("=" * 65)
+
+    def prompt_backup_limit(self, total_available: int, default_limit: int = 10) -> Optional[int]:
+        if total_available <= 0:
+            return None
+        suggested = min(default_limit, total_available)
+        while True:
+            try:
+                raw = input(
+                    f"How many backups would you like to view? [1-{total_available}, 'all', default: {suggested}, or 'q' to cancel]: "
+                ).strip().lower()
+            except (KeyboardInterrupt, EOFError):
+                return None
+
+            if not raw:
+                return suggested
+            if raw in ["q", "quit", "cancel", "0"]:
+                return None
+            if raw == "all":
+                return total_available
+            if raw.isdigit():
+                val = int(raw)
+                if val >= 1:
+                    return min(val, total_available)
+            print(f"[!] Please enter a positive number, 'all', or press Enter for {suggested}.")
+
+    def prompt_backup_timeline_selection(self, backups: List[BackupEntry]) -> Optional[BackupEntry]:
+        if not backups:
+            return None
+
+        print("\n" + "=" * 65)
+        print(f" {ANSI_CYAN_BOLD}⏳ LINE OF TIME - BACKUP SNAPSHOTS{ANSI_RESET}")
+        print("=" * 65)
+        for idx, b in enumerate(backups, start=1):
+            print(
+                f" [{idx}] {b.timestamp} | {b.original_filename} "
+                f"({b.size_bytes} bytes) {ANSI_GRAY}[{b.backup_filename}]{ANSI_RESET}"
+            )
+        print("=" * 65)
+
+        while True:
+            try:
+                choice = input(f"Select a backup to recover [1-{len(backups)}, or Enter to cancel]: ").strip()
+            except (KeyboardInterrupt, EOFError):
+                return None
+
+            if not choice:
+                return None
+
+            if choice.isdigit():
+                idx = int(choice)
+                if 1 <= idx <= len(backups):
+                    return backups[idx - 1]
+            print(f"[!] Invalid selection. Please enter a number between 1 and {len(backups)}, or press Enter to cancel.")

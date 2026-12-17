@@ -184,6 +184,31 @@ class TestProjectsIntegration(unittest.TestCase):
 
         self.assertEqual(agent.model, "deepseek-coder:6.7b")
 
+    def test_prompt_tool_approval_ignores_empty_enter(self):
+        # Empty Enter should re-prompt instead of silently denying
+        with patch("builtins.input", side_effect=["", "y"]):
+            approved = self.ui.prompt_tool_approval("modify_file", {"filepath": "index.html", "content": "x" * 500})
+            self.assertTrue(approved)
+
+        with patch("builtins.input", side_effect=["", "n"]):
+            denied = self.ui.prompt_tool_approval("modify_file", {"filepath": "index.html", "content": "hi"})
+            self.assertFalse(denied)
+
+    def test_accept_mode_dispatch_triggers_prompt_tool_approval(self):
+        from agentfreex.plugins.builtins import ModifyFilePlugin
+        from agentfreex.plugins.registry import PluginRegistry
+
+        reg = PluginRegistry()
+        reg.register_plugin(ModifyFilePlugin())
+        target = os.path.join(self.proj_a, "accept_test.txt")
+        tc = ToolCall(name="modify_file", arguments={"filepath": target, "content": "approved content"})
+
+        with patch("builtins.input", side_effect=["y"]):
+            res = reg.dispatch(tc, DevelopmentMode.ACCEPT, self.ui)
+
+        self.assertIn("Successfully wrote", res)
+        self.assertTrue(os.path.exists(target))
+
 
 if __name__ == "__main__":
     unittest.main()
